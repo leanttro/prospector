@@ -1,0 +1,90 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    environment:
+      DB_PATH: /data/db.sqlite
+      SECRET_KEY: ${SECRET_KEY:?Defina SECRET_KEY no ambiente}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      SERPER_API_KEY: ${SERPER_API_KEY:-}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      BAILEYS_URL: http://baileys:3000
+      REDIS_URL: redis://redis:6379/0
+      DAILY_TOKEN_LIMIT: ${DAILY_TOKEN_LIMIT:-100000}
+    ports:
+      - "8000:8000"
+    volumes:
+      - prospector_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+      baileys:
+        condition: service_started
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/')"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "8080:80"
+    networks:
+      - dokploy-network
+
+  baileys:
+    build:
+      context: .
+      dockerfile: Dockerfile.baileys
+    restart: unless-stopped
+    environment:
+      API_WEBHOOK_URL: http://api:8000/webhook/mensagem
+      REDIS_URL: redis://redis:6379
+      USUARIO_ID: ${USUARIO_ID:-1}
+    volumes:
+      - baileys_session:/app/auth_info_final
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/status').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 8s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+networks:
+  dokploy-network:
+    external: true
+    name: ${DOKPLOY_NETWORK:-dokploy-network}
+
+volumes:
+  prospector_data:
+  baileys_session:
+  redis_data:
