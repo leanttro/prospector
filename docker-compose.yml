@@ -13,8 +13,8 @@ services:
       BAILEYS_URL: http://baileys:3000
       REDIS_URL: redis://redis:6379/0
       DAILY_TOKEN_LIMIT: ${DAILY_TOKEN_LIMIT:-100000}
-    ports:
-      - "8000:8000"
+    expose:
+      - "8000"
     volumes:
       - prospector_data:/data
     depends_on:
@@ -23,7 +23,9 @@ services:
       baileys:
         condition: service_started
     networks:
-      - dokploy-network
+      prospector-internal:
+        aliases:
+          - prospector-api
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/')"]
       interval: 30s
@@ -38,10 +40,18 @@ services:
     depends_on:
       api:
         condition: service_healthy
-    ports:
-      - "8080:80"
+    expose:
+      - "80"
     networks:
       - dokploy-network
+      - prospector-internal
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=dokploy-network"
+      - "traefik.http.routers.prospector-frontend.rule=Host(`prospector.leanttro.com`)"
+      - "traefik.http.routers.prospector-frontend.entrypoints=websecure"
+      - "traefik.http.routers.prospector-frontend.tls.certresolver=letsencrypt"
+      - "traefik.http.services.prospector-frontend.loadbalancer.server.port=80"
 
   baileys:
     build:
@@ -58,7 +68,7 @@ services:
       redis:
         condition: service_healthy
     networks:
-      - dokploy-network
+      - prospector-internal
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/status').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
@@ -72,7 +82,7 @@ services:
     volumes:
       - redis_data:/data
     networks:
-      - dokploy-network
+      - prospector-internal
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -80,9 +90,13 @@ services:
       retries: 5
 
 networks:
+  # Rede do Traefik (criada pelo Dokploy). Somente o frontend entra nela.
   dokploy-network:
     external: true
     name: ${DOKPLOY_NETWORK:-dokploy-network}
+  # Rede privada do Prospector: api, baileys e redis ficam isolados aqui.
+  prospector-internal:
+    driver: bridge
 
 volumes:
   prospector_data:
